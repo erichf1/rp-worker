@@ -22,6 +22,18 @@ FROM ${BASE_IMAGE}
 #                            <lora:...> tags in the prompt are applied downstream)
 RUN comfy-node-install comfyui-impact-pack comfyui-impact-subpack comfyui-dynamicprompts
 
+# worker-comfyui 5.10 launches ComfyUI with /opt/venv, but comfy-cli installs
+# node-pack dependencies into the workspace venv (/comfyui/.venv) only, so the
+# packs fail to import at runtime (e.g. DPRandomGenerator needs the
+# `dynamicprompts` pip package). Mirror the packs' requirements into /opt/venv
+# — the same fix upstream applies to its own bundled nodes — and re-apply
+# upstream's transformers/huggingface-hub pin afterwards.
+RUN for r in /comfyui/custom_nodes/*/requirements.txt; do \
+      [ -f "$r" ] && uv pip install -r "$r" || true; \
+    done \
+    && uv pip install "transformers>=4.50.3,<5" "huggingface-hub<1.0" \
+    && /opt/venv/bin/python -c "import dynamicprompts, ultralytics; print('pack deps OK in /opt/venv')"
+
 # HF auto-mount entrypoint: runs before ComfyUI starts, then execs /start.sh.
 COPY src/entrypoint.sh /usr/local/bin/rp-worker-entrypoint
 RUN chmod +x /usr/local/bin/rp-worker-entrypoint
