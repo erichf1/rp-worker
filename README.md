@@ -34,12 +34,15 @@ just deploy the image and set environment variables / secrets.
 
 At start, the entrypoint:
 
-1. Resolves optional hints from the environment (see below).
+1. Resolves optional reference hints from the environment (see below).
+   **No setting is required for the default behaviour.**
 2. Finds the RunPod **Cached Model** snapshot mounted for the endpoint:
    `…/huggingface-cache/hub/models--<org>--<repo>/snapshots/<hash>/`.
-   An endpoint carries exactly one cached repo, so a wildcard search is
-   enough — the first snapshot root carrying a `models/` or `workflows/`
-   directory wins. Setting `HF_ORG` only narrows the pattern to that org.
+   An endpoint carries exactly one cached repo, so a plain wildcard
+   search is the default and is enough — the first snapshot root carrying
+   a `models/` or `workflows/` directory wins. `HF_ORG`, when present, is
+   tried first as a narrower pattern, but a miss or wrong value always
+   falls back to the default wildcard; a hint can never prevent mounting.
    Models come from the Cached Model **only**: there is deliberately no
    download fallback, because downloading inside the worker would burn
    paid GPU run time before ComfyUI can even start.
@@ -77,7 +80,7 @@ The HF repo root is expected to mirror ComfyUI's own structure:
 
 | Variable | Required | Meaning |
 |---|---|---|
-| `HF_ORG` | no | HF org/user name that owns the cached repo. Only narrows the snapshot search pattern (`models--<org>--*/…`). Any `HF_ORG_*` suffixed name (e.g. `HF_ORG_IL`) works too. |
+| `HF_ORG` | no | Reference only. HF org/user name that owns the cached repo; its narrower pattern (`models--<org>--*/…`) is tried first, with automatic fallback to the default wildcard search. Any `HF_ORG_*` suffixed name (e.g. `HF_ORG_IL`) works too. The default wildcard mount works with this unset. |
 | `HF_TOKEN` | for private repos | HF read token. Also accepts `HUGGING_FACE_HUB_TOKEN`, `HUGGINGFACE_TOKEN`, or **any `HF_TOKEN_*` suffixed name** (e.g. `HF_TOKEN_IL`) — handy when each endpoint uses its own RunPod Secret name. Pass the value via a RunPod Secret reference, never as a plain literal committed anywhere. |
 | `HF_MOUNT_ROOT` | no | Skip discovery and use this directory as the repo root. |
 | `HF_AUTOMOUNT` | no | Set to `off` to disable auto-mount entirely. |

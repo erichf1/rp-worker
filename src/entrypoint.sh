@@ -2,16 +2,19 @@
 # rp-worker entrypoint: auto-mount the endpoint's Cached Model at start.
 #
 # What it does, in order:
-#   1. Resolves optional hints from the environment. Any variable whose name
-#      starts with HF_TOKEN (HF_TOKEN, HF_TOKEN_IL, ...) is accepted as the
-#      HF token, and any HF_ORG / HF_ORG_* variable as the HF org name, so
-#      each RunPod endpoint can use its own suffixed secret names.
+#   1. Resolves optional reference hints from the environment. Any variable
+#      whose name starts with HF_TOKEN (HF_TOKEN, HF_TOKEN_IL, ...) is
+#      accepted as the HF token, and any HF_ORG / HF_ORG_* variable as the
+#      HF org name, so each RunPod endpoint can use its own suffixed secret
+#      names. These are hints only - nothing below requires them.
 #   2. Finds the RunPod Cached Model snapshot mounted for this endpoint:
 #        .../huggingface-cache/hub/models--<org>--<repo>/snapshots/<hash>/
-#      An endpoint carries exactly one cached repo, so a wildcard search is
-#      enough; when HF_ORG is known it only narrows the pattern to
-#      models--<org>--*/snapshots/*/. The first snapshot root containing a
-#      models/ and/or workflows/ directory wins.
+#      By default this is a plain wildcard search (an endpoint carries
+#      exactly one cached repo, so that is enough) and needs no settings
+#      at all. When HF_ORG is set, its narrower pattern
+#      models--<org>--*/snapshots/*/ is tried first, but a miss always
+#      falls back to the default wildcard. The first snapshot root
+#      containing a models/ and/or workflows/ directory wins.
 #   3. Mounts what it found:
 #        - models/    -> generates $COMFYUI_DIR/extra_model_paths.yaml pointing
 #                        ComfyUI at <root>/models/... (the stock /runpod-volume
@@ -96,22 +99,27 @@ EOF
         HF_ROOT="$HF_MOUNT_ROOT"
     fi
 
-    # One endpoint = one cached repo, so a wildcard pattern is enough.
-    # HF_ORG, when set, just narrows it to that org's repos.
+    # Default behaviour needs NO configuration at all: one endpoint = one
+    # cached repo, so a plain wildcard finds it. HF_ORG / HF_TOKEN are
+    # reference-only hints - when HF_ORG is set its narrower pattern is
+    # tried first, but a miss (or a wrong value) always falls back to the
+    # default wildcard search. A hint can never prevent mounting.
     if [ -z "$HF_ROOT" ]; then
+        patterns=()
         if [ -n "$HF_ORG_RESOLVED" ]; then
-            pattern="models--${HF_ORG_RESOLVED}--*"
-        else
-            pattern="models--*"
+            patterns+=("models--${HF_ORG_RESOLVED}--*")
         fi
-        for base in "${cache_bases[@]}"; do
-            [ -n "$base" ] || continue
-            # shellcheck disable=SC2086
-            for snap in "$base"/$pattern/snapshots/*/; do
-                if is_repo_root "${snap%/}"; then
-                    HF_ROOT="${snap%/}"
-                    break 2
-                fi
+        patterns+=("models--*")
+        for pattern in "${patterns[@]}"; do
+            for base in "${cache_bases[@]}"; do
+                [ -n "$base" ] || continue
+                # shellcheck disable=SC2086
+                for snap in "$base"/$pattern/snapshots/*/; do
+                    if is_repo_root "${snap%/}"; then
+                        HF_ROOT="${snap%/}"
+                        break 3
+                    fi
+                done
             done
         done
     fi
