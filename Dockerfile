@@ -8,7 +8,11 @@
 # Models/workflows arrive at deploy time only via the RunPod Cached Model
 # mount of a Hugging Face repo — the worker never downloads (see README).
 
-ARG BASE_IMAGE=runpod/worker-comfyui:latest-base
+# NOTE: do NOT float on `latest-base` — that tag is a stale snapshot
+# (last updated 2026-03) whose ComfyUI predates core nodes the workflows
+# use (e.g. SaveImageAdvanced, added in ComfyUI 0.24.1). Pin the newest
+# published base instead and bump deliberately.
+ARG BASE_IMAGE=runpod/worker-comfyui:5.10.0-base
 FROM ${BASE_IMAGE}
 
 # Custom node packs only:

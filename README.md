@@ -6,11 +6,11 @@ The image is deliberately thin — everything private or bulky arrives at
 deploy time, never at build time:
 
 ```dockerfile
-FROM runpod/worker-comfyui:latest-base
+FROM runpod/worker-comfyui:5.10.0-base
 RUN comfy-node-install comfyui-impact-pack comfyui-impact-subpack comfyui-dynamicprompts
 ```
 
-- **Base:** official `runpod/worker-comfyui` `latest-base` image (clean
+- **Base:** official `runpod/worker-comfyui` `5.10.0-base` image (clean
   ComfyUI, no bundled models) — always the latest base, no version pin.
 - **Custom nodes (the only addition):**
   - `comfyui-impact-pack` — `ImpactWildcardEncode`, `DetailerForEach`, `BboxDetectorSEGS`
@@ -122,6 +122,9 @@ docker build -t rp-worker .
 
 - `linux/amd64` only — that is what the upstream base image and RunPod
   GPU workers use.
-- The base floats on `latest-base` on purpose: rebuilds always pick up
-  the newest official worker-comfyui base. If a future base ever breaks
-  a workflow, that is the moment to revisit pinning — not before.
+- The base is pinned to `5.10.0-base`, the newest published base: the
+  floating `latest-base` tag is a stale 2026-03 snapshot whose ComfyUI
+  predates core nodes the workflows need (`SaveImageAdvanced`, ComfyUI
+  0.24.1+). Bump the pin deliberately when a newer base is published.
+
+
