@@ -1,0 +1,9 @@
+.git
+.github
+README.md
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.bin
+*.onnx

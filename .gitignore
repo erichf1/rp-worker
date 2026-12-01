@@ -1,0 +1,8 @@
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.bin
+*.onnx
+.env
+.dev.vars

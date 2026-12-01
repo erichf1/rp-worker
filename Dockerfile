@@ -1,0 +1,30 @@
+# rp-worker — minimal RunPod ComfyUI worker image.
+#
+# The whole image is: the official worker-comfyui *base* image (no bundled
+# models) + the three custom node packs the workflows need + a small
+# entrypoint that auto-mounts a Hugging Face repo at container start.
+#
+# No models, workflows, prompts, wildcards or secrets are baked in.
+# Models/workflows arrive at deploy time from a Hugging Face repo
+# (RunPod Cached Model, or a direct snapshot download — see README).
+
+ARG BASE_IMAGE=runpod/worker-comfyui:5.10.0-base
+FROM ${BASE_IMAGE}
+
+# Custom node packs only:
+#   comfyui-impact-pack      ImpactWildcardEncode, DetailerForEach, BboxDetectorSEGS
+#   comfyui-impact-subpack   UltralyticsDetectorProvider
+#   comfyui-dynamicprompts   DPRandomGenerator (A1111-style dynamic prompts;
+#                            <lora:...> tags in the prompt are applied downstream)
+RUN comfy-node-install comfyui-impact-pack comfyui-impact-subpack comfyui-dynamicprompts
+
+# HF auto-mount entrypoint: runs before ComfyUI starts, then execs /start.sh.
+COPY src/entrypoint.sh /usr/local/bin/rp-worker-entrypoint
+RUN chmod +x /usr/local/bin/rp-worker-entrypoint
+
+ENTRYPOINT ["/usr/local/bin/rp-worker-entrypoint"]
+CMD ["/start.sh"]
+
+LABEL org.opencontainers.image.title="rp-worker" \
+      org.opencontainers.image.description="Minimal RunPod ComfyUI worker: worker-comfyui base + Impact Pack/Subpack + DynamicPrompts, with Hugging Face repo auto-mount at start" \
+      org.opencontainers.image.source="https://github.com/erichf1/rp-worker"
