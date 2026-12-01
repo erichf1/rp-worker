@@ -1,27 +1,32 @@
 #!/usr/bin/env bash
-# rp-worker entrypoint: auto-mount a Hugging Face repo before ComfyUI starts.
+# rp-worker entrypoint: auto-mount the endpoint's Cached Model at start.
 #
 # What it does, in order:
-#   1. Resolves the HF token / repo id from the environment. Any variable whose
-#      name starts with HF_TOKEN (HF_TOKEN, HF_TOKEN_IL, ...) is accepted, so
-#      each RunPod endpoint can use its own suffixed secret name. Same for
-#      HF_REPO / HF_REPO_*.
-#   2. Looks for an already-mounted HF Cached Model snapshot
-#      (.../huggingface-cache/hub/models--<org>--<repo>/snapshots/<hash>/)
-#      whose root contains a models/ and/or workflows/ directory.
-#   3. If nothing is mounted but HF_REPO + a token are set, downloads the repo
-#      snapshot with huggingface_hub into a local directory and uses that.
-#   4. If a repo root was found:
+#   1. Resolves optional hints from the environment. Any variable whose name
+#      starts with HF_TOKEN (HF_TOKEN, HF_TOKEN_IL, ...) is accepted as the
+#      HF token, and any HF_ORG / HF_ORG_* variable as the HF org name, so
+#      each RunPod endpoint can use its own suffixed secret names.
+#   2. Finds the RunPod Cached Model snapshot mounted for this endpoint:
+#        .../huggingface-cache/hub/models--<org>--<repo>/snapshots/<hash>/
+#      An endpoint carries exactly one cached repo, so a wildcard search is
+#      enough; when HF_ORG is known it only narrows the pattern to
+#      models--<org>--*/snapshots/*/. The first snapshot root containing a
+#      models/ and/or workflows/ directory wins.
+#   3. Mounts what it found:
 #        - models/    -> generates $COMFYUI_DIR/extra_model_paths.yaml pointing
 #                        ComfyUI at <root>/models/... (the stock /runpod-volume
 #                        section of the base image is preserved alongside).
 #        - workflows/ -> symlinks every *.json into ComfyUI's user workflows
 #                        folder ($COMFYUI_DIR/user/default/workflows/).
-#   5. execs the worker start command (/start.sh by default, or "$@" when the
+#   4. execs the worker start command (/start.sh by default, or "$@" when the
 #      container was given a different command).
 #
-# Nothing here is fatal: if no repo is found the worker simply starts as a
-# plain worker-comfyui. Set HF_AUTOMOUNT=off to skip steps 1-4 entirely.
+# Models come from the RunPod Cached Model ONLY. Downloading a repo inside
+# the worker would burn paid GPU run time, so the snapshot-download fallback
+# below is kept commented out on purpose.
+#
+# Nothing here is fatal: if no cached repo is found the worker simply starts
+# as a plain worker-comfyui. Set HF_AUTOMOUNT=off to skip steps 1-3 entirely.
 #
 # Path overrides (mainly for testing): RP_COMFYUI_DIR, RP_START_CMD.
 
@@ -36,10 +41,10 @@ log() { echo "[rp-worker] $*"; }
 if [ "${HF_AUTOMOUNT:-on}" = "off" ]; then
     log "HF_AUTOMOUNT=off - skipping HF auto-mount"
 else
-    # --- 1. resolve token / repo -------------------------------------------
+    # --- 1. resolve token / org hints ---------------------------------------
     resolve_suffixed() {
-        # $1 = primary name, $2 = prefix to scan for (e.g. HF_TOKEN)
-        local primary="$1" prefix="$2" name value
+        # $1 = primary name (also the scan prefix), e.g. HF_TOKEN
+        local primary="$1" name value
         value="${!primary:-}"
         if [ -n "$value" ]; then
             printf '%s' "$value"
@@ -47,7 +52,7 @@ else
         fi
         while IFS= read -r name; do
             case "$name" in
-                "$primary"|"$prefix"|"${prefix}_"*)
+                "${primary}_"*)
                     value="${!name:-}"
                     if [ -n "$value" ]; then
                         printf '%s' "$value"
@@ -63,19 +68,16 @@ EOF
 
     HF_TOKEN_RESOLVED="${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-${HUGGINGFACE_TOKEN:-}}}"
     if [ -z "$HF_TOKEN_RESOLVED" ]; then
-        HF_TOKEN_RESOLVED="$(resolve_suffixed HF_TOKEN HF_TOKEN)"
+        HF_TOKEN_RESOLVED="$(resolve_suffixed HF_TOKEN)"
     fi
     if [ -n "$HF_TOKEN_RESOLVED" ]; then
         export HF_TOKEN="$HF_TOKEN_RESOLVED"
         export HUGGING_FACE_HUB_TOKEN="$HF_TOKEN_RESOLVED"
     fi
 
-    HF_REPO_RESOLVED="${HF_REPO:-${HF_REPO_ID:-}}"
-    if [ -z "$HF_REPO_RESOLVED" ]; then
-        HF_REPO_RESOLVED="$(resolve_suffixed HF_REPO HF_REPO)"
-    fi
+    HF_ORG_RESOLVED="$(resolve_suffixed HF_ORG)"
 
-    # --- 2. find a mounted Cached Model snapshot ---------------------------
+    # --- 2. find the Cached Model snapshot ----------------------------------
     HF_ROOT=""
 
     cache_bases=(
@@ -94,25 +96,18 @@ EOF
         HF_ROOT="$HF_MOUNT_ROOT"
     fi
 
-    # Prefer the snapshot that matches HF_REPO when it is known.
-    if [ -z "$HF_ROOT" ] && [ -n "$HF_REPO_RESOLVED" ]; then
-        cache_name="models--${HF_REPO_RESOLVED//\//--}"
-        for base in "${cache_bases[@]}"; do
-            [ -n "$base" ] || continue
-            for snap in "$base/$cache_name/snapshots"/*/; do
-                if is_repo_root "${snap%/}"; then
-                    HF_ROOT="${snap%/}"
-                    break 2
-                fi
-            done
-        done
-    fi
-
-    # Otherwise take the first cached snapshot that carries models/workflows.
+    # One endpoint = one cached repo, so a wildcard pattern is enough.
+    # HF_ORG, when set, just narrows it to that org's repos.
     if [ -z "$HF_ROOT" ]; then
+        if [ -n "$HF_ORG_RESOLVED" ]; then
+            pattern="models--${HF_ORG_RESOLVED}--*"
+        else
+            pattern="models--*"
+        fi
         for base in "${cache_bases[@]}"; do
             [ -n "$base" ] || continue
-            for snap in "$base"/models--*/snapshots/*/; do
+            # shellcheck disable=SC2086
+            for snap in "$base"/$pattern/snapshots/*/; do
                 if is_repo_root "${snap%/}"; then
                     HF_ROOT="${snap%/}"
                     break 2
@@ -121,59 +116,22 @@ EOF
         done
     fi
 
-    # --- 3. download fallback ----------------------------------------------
-    if [ -z "$HF_ROOT" ] && [ -n "$HF_REPO_RESOLVED" ]; then
-        if [ -n "${HF_DOWNLOAD_DIR:-}" ]; then
-            dest="$HF_DOWNLOAD_DIR"
-        elif [ -d /runpod-volume ] && [ -w /runpod-volume ]; then
-            dest="/runpod-volume/hf-repo"
-        else
-            dest="/hf-repo"
-        fi
-        if is_repo_root "$dest"; then
-            HF_ROOT="$dest"
-            log "reusing previously downloaded snapshot at $dest"
-        else
-            log "no cached mount found - downloading $HF_REPO_RESOLVED to $dest"
-            mkdir -p "$dest" 2>/dev/null || dest="/tmp/hf-repo"
-            mkdir -p "$dest"
-            if HF_REPO_RESOLVED="$HF_REPO_RESOLVED" HF_DEST="$dest" \
-               python3 - <<'PY' 2>&1 | sed 's/^/[rp-worker] hf: /'
-import os, sys
-try:
-    from huggingface_hub import snapshot_download
-except Exception as e:
-    print(f"huggingface_hub unavailable: {e}")
-    sys.exit(1)
-kwargs = dict(
-    repo_id=os.environ["HF_REPO_RESOLVED"],
-    local_dir=os.environ["HF_DEST"],
-    token=os.environ.get("HF_TOKEN") or None,
-)
-rev = os.environ.get("HF_REPO_REVISION") or os.environ.get("HF_REVISION")
-if rev:
-    kwargs["revision"] = rev
-try:
-    print(snapshot_download(**kwargs))
-except Exception as e:
-    print(f"snapshot_download failed: {e}")
-    sys.exit(1)
-PY
-            then
-                if is_repo_root "$dest"; then
-                    HF_ROOT="$dest"
-                else
-                    log "download finished but $dest has no models/ or workflows/ - continuing without it"
-                fi
-            else
-                log "HF download failed - continuing without models (check HF_REPO / token)"
-            fi
-        fi
-    fi
+    # --- 3. snapshot download fallback: DISABLED on purpose ------------------
+    # Downloading the repo inside the worker would spend paid GPU run time on
+    # network I/O before ComfyUI can even start. Models must arrive through
+    # the RunPod Cached Model mount above. Kept here, commented out, only as
+    # a record of the rejected alternative:
+    #
+    # if [ -z "$HF_ROOT" ] && [ -n "$HF_REPO_RESOLVED" ]; then
+    #     dest="${HF_DOWNLOAD_DIR:-/runpod-volume/hf-repo}"
+    #     python3 -c 'from huggingface_hub import snapshot_download; \
+    #         snapshot_download(repo_id=..., local_dir=..., token=...)'
+    #     HF_ROOT="$dest"
+    # fi
 
-    # --- 4. mount ------------------------------------------------------------
+    # --- 4. mount -------------------------------------------------------------
     if [ -n "$HF_ROOT" ]; then
-        log "HF repo root: $HF_ROOT"
+        log "HF repo root (cached model): $HF_ROOT"
 
         if [ -d "$HF_ROOT/models" ]; then
             yaml="$COMFYUI_DIR/extra_model_paths.yaml"
@@ -225,7 +183,7 @@ PY
             log "workflows linked into $wf_dir ($linked files)"
         fi
     else
-        log "no HF repo mount found (no Cached Model snapshot, no HF_REPO download) - starting plain"
+        log "no cached HF repo found - starting plain (deploy with a Cached Model to mount models/workflows)"
     fi
 fi
 

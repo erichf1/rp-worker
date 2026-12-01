@@ -6,13 +6,12 @@ The image is deliberately thin — everything private or bulky arrives at
 deploy time, never at build time:
 
 ```dockerfile
-FROM runpod/worker-comfyui:5.10.0-base
+FROM runpod/worker-comfyui:latest-base
 RUN comfy-node-install comfyui-impact-pack comfyui-impact-subpack comfyui-dynamicprompts
 ```
 
-- **Base:** official `runpod/worker-comfyui` `-base` image (clean ComfyUI,
-  no bundled models). The workflows this is built for use recent ComfyUI core
-  nodes, so the base version is pinned instead of floating.
+- **Base:** official `runpod/worker-comfyui` `latest-base` image (clean
+  ComfyUI, no bundled models) — always the latest base, no version pin.
 - **Custom nodes (the only addition):**
   - `comfyui-impact-pack` — `ImpactWildcardEncode`, `DetailerForEach`, `BboxDetectorSEGS`
   - `comfyui-impact-subpack` — `UltralyticsDetectorProvider`
@@ -35,17 +34,16 @@ just deploy the image and set environment variables / secrets.
 
 At start, the entrypoint:
 
-1. Resolves credentials from the environment (see below).
-2. Looks for a RunPod **Cached Model** snapshot of the repo:
-   `…/huggingface-cache/hub/models--<org>--<repo>/snapshots/<hash>/`
-   and takes the snapshot root as the repo root. Any cached snapshot that
-   carries a `models/` or `workflows/` directory is accepted; when
-   `HF_REPO` is known, its snapshot is preferred.
-3. If nothing is cached but `HF_REPO` and a token are set, it downloads the
-   repo snapshot with `huggingface_hub` (`snapshot_download`) into
-   `/runpod-volume/hf-repo` (or `/hf-repo` when there is no volume) and uses
-   that as the repo root.
-4. Mounts what it found:
+1. Resolves optional hints from the environment (see below).
+2. Finds the RunPod **Cached Model** snapshot mounted for the endpoint:
+   `…/huggingface-cache/hub/models--<org>--<repo>/snapshots/<hash>/`.
+   An endpoint carries exactly one cached repo, so a wildcard search is
+   enough — the first snapshot root carrying a `models/` or `workflows/`
+   directory wins. Setting `HF_ORG` only narrows the pattern to that org.
+   Models come from the Cached Model **only**: there is deliberately no
+   download fallback, because downloading inside the worker would burn
+   paid GPU run time before ComfyUI can even start.
+3. Mounts what it found:
    - `models/` → generates `/comfyui/extra_model_paths.yaml` with an
      `hf_repo` section (`base_path` = repo root, including an
      `ultralytics: models/ultralytics/` key for detector models), keeping
@@ -79,35 +77,34 @@ The HF repo root is expected to mirror ComfyUI's own structure:
 
 | Variable | Required | Meaning |
 |---|---|---|
-| `HF_REPO` | for download fallback / snapshot preference | HF repo id, e.g. `org/repo`. Also accepts `HF_REPO_ID` or any `HF_REPO_*` name. |
+| `HF_ORG` | no | HF org/user name that owns the cached repo. Only narrows the snapshot search pattern (`models--<org>--*/…`). Any `HF_ORG_*` suffixed name (e.g. `HF_ORG_IL`) works too. |
 | `HF_TOKEN` | for private repos | HF read token. Also accepts `HUGGING_FACE_HUB_TOKEN`, `HUGGINGFACE_TOKEN`, or **any `HF_TOKEN_*` suffixed name** (e.g. `HF_TOKEN_IL`) — handy when each endpoint uses its own RunPod Secret name. Pass the value via a RunPod Secret reference, never as a plain literal committed anywhere. |
-| `HF_REPO_REVISION` | no | Pin a repo revision/branch for the download fallback. |
 | `HF_MOUNT_ROOT` | no | Skip discovery and use this directory as the repo root. |
-| `HF_DOWNLOAD_DIR` | no | Where the download fallback stores the snapshot. |
 | `HF_AUTOMOUNT` | no | Set to `off` to disable auto-mount entirely. |
 
 Because the image contains no repo or token, **one published image serves
 any number of endpoints**: each endpoint sets its own Model (Cached Model
-repo), its own `HF_REPO`, and its own token secret, and the entrypoint
-wires that endpoint's repo up at start. One endpoint = one repo; models
-that are used together must live together in that repo's `models/` tree.
+repo) and its own token secret, and the entrypoint wires that endpoint's
+cached repo up at start. One endpoint = one repo; models that are used
+together must live together in that repo's `models/` tree.
 
 ## Deploying on RunPod Serverless
 
 1. Create a Serverless endpoint with container image
    `ghcr.io/erichf1/rp-worker:latest`.
-2. (Recommended) In the endpoint's model / Cached Model settings, select
-   the HF repo that holds your `models/` + `workflows/` tree, with a
-   read token for it.
-3. Set the endpoint environment variables: `HF_REPO=<org>/<repo>` and
-   `HF_TOKEN` as a RunPod Secret reference (any `HF_TOKEN_*` name works).
+2. In the endpoint's model / Cached Model settings, select the HF repo
+   that holds your `models/` + `workflows/` tree, with a read token for
+   it. This is the only way models arrive — the worker never downloads.
+3. Set the endpoint environment variables: `HF_TOKEN` as a RunPod Secret
+   reference (any `HF_TOKEN_*` name works), and optionally `HF_ORG` /
+   `HF_ORG_*` to narrow the snapshot search to your org.
 4. Leave the Container Start Command empty — the entrypoint handles the
    mount, then starts the worker.
 5. Send jobs in the standard worker-comfyui format
    (`{"input": {"workflow": { …API-format graph… }}}`).
 
 First cold start on a new endpoint/datacenter can take longer while the
-Cached Model fills or the snapshot downloads.
+Cached Model fills.
 
 ## Building
 
@@ -122,6 +119,6 @@ docker build -t rp-worker .
 
 - `linux/amd64` only — that is what the upstream base image and RunPod
   GPU workers use.
-- To change the base version, edit the `BASE_IMAGE` default in the
-  `Dockerfile` (keep it a `-base` tag whose ComfyUI version matches the
-  workflows you run).
+- The base floats on `latest-base` on purpose: rebuilds always pick up
+  the newest official worker-comfyui base. If a future base ever breaks
+  a workflow, that is the moment to revisit pinning — not before.

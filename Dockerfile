@@ -5,10 +5,10 @@
 # entrypoint that auto-mounts a Hugging Face repo at container start.
 #
 # No models, workflows, prompts, wildcards or secrets are baked in.
-# Models/workflows arrive at deploy time from a Hugging Face repo
-# (RunPod Cached Model, or a direct snapshot download — see README).
+# Models/workflows arrive at deploy time only via the RunPod Cached Model
+# mount of a Hugging Face repo — the worker never downloads (see README).
 
-ARG BASE_IMAGE=runpod/worker-comfyui:5.10.0-base
+ARG BASE_IMAGE=runpod/worker-comfyui:latest-base
 FROM ${BASE_IMAGE}
 
 # Custom node packs only:
