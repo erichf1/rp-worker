@@ -53,6 +53,15 @@ At start, the entrypoint:
      the base image's stock `/runpod-volume` section next to it.
    - `workflows/` → symlinks every `*.json` into
      `/comfyui/user/default/workflows/`, where ComfyUI lists user workflows.
+   - The `checkpoints` / `loras` / `embeddings` categories are routed
+     through a writable symlink farm (`/comfyui/.hf-hash-farm`) that carries
+     a `<model>.sha256` sidecar per model, recovered for free from the HF
+     cache blob names (a snapshot file's symlink target is
+     `../../blobs/<sha256>`). Metadata-writing save nodes such as
+     ComfyUI-Image-Saver look for that sidecar next to the resolved model
+     path; without it they re-hash the whole multi-GB file on **every**
+     save, and the read-only snapshot can never persist the sidecar they
+     try to write — the farm removes that per-save cost entirely.
 5. `exec`s the normal worker start (`/start.sh`).
 
 If no repo is found, the worker simply starts as a plain worker-comfyui —
