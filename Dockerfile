@@ -20,7 +20,9 @@ FROM ${BASE_IMAGE}
 #   comfyui-impact-subpack   UltralyticsDetectorProvider
 #   comfyui-dynamicprompts   DPRandomGenerator (A1111-style dynamic prompts;
 #                            <lora:...> tags in the prompt are applied downstream)
-RUN comfy-node-install comfyui-impact-pack comfyui-impact-subpack comfyui-dynamicprompts
+#   comfyui-image-saver      ImageSaver (PNG/WebP save with A1111-style
+#                            "parameters" metadata)
+RUN comfy-node-install comfyui-impact-pack comfyui-impact-subpack comfyui-dynamicprompts comfyui-image-saver
 
 # worker-comfyui 5.10 launches ComfyUI with /opt/venv, but comfy-cli installs
 # node-pack dependencies into the workspace venv (/comfyui/.venv) only, so the
@@ -32,7 +34,7 @@ RUN for r in /comfyui/custom_nodes/*/requirements.txt; do \
       [ -f "$r" ] && uv pip install -r "$r" || true; \
     done \
     && uv pip install "transformers>=4.50.3,<5" "huggingface-hub<1.0" \
-    && /opt/venv/bin/python -c "import dynamicprompts, ultralytics; print('pack deps OK in /opt/venv')"
+    && /opt/venv/bin/python -c "import dynamicprompts, ultralytics, piexif; print('pack deps OK in /opt/venv')"
 
 # HF auto-mount entrypoint: runs before ComfyUI starts, then execs /start.sh.
 COPY src/entrypoint.sh /usr/local/bin/rp-worker-entrypoint
@@ -42,5 +44,5 @@ ENTRYPOINT ["/usr/local/bin/rp-worker-entrypoint"]
 CMD ["/start.sh"]
 
 LABEL org.opencontainers.image.title="rp-worker" \
-      org.opencontainers.image.description="Minimal RunPod ComfyUI worker: worker-comfyui base + Impact Pack/Subpack + DynamicPrompts, with Hugging Face repo auto-mount at start" \
+      org.opencontainers.image.description="Minimal RunPod ComfyUI worker: worker-comfyui base + Impact Pack/Subpack + DynamicPrompts + Image Saver, with Hugging Face repo auto-mount at start" \
       org.opencontainers.image.source="https://github.com/erichf1/rp-worker"
