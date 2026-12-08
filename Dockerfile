@@ -24,6 +24,16 @@ FROM ${BASE_IMAGE}
 #                            "parameters" metadata)
 RUN comfy-node-install comfyui-impact-pack comfyui-impact-subpack comfyui-dynamicprompts comfyui-image-saver
 
+# Patch ComfyUI-Image-Saver for server use: its Workflow Input Value node
+# reads the submitted graph through the hidden PROMPT input, which the
+# ComfyUI execution cache cannot see, so without an IS_CHANGED hook the
+# first job's extracted values (seed, steps, prompts, ...) are cached and
+# reused for every later job on the same worker. The patch adds IS_CHANGED
+# returning NaN to that one class; see src/patch_image_saver.py. The build
+# fails if the upstream code shape has moved.
+COPY src/patch_image_saver.py /tmp/patch_image_saver.py
+RUN /opt/venv/bin/python /tmp/patch_image_saver.py /comfyui/custom_nodes
+
 # worker-comfyui 5.10 launches ComfyUI with /opt/venv, but comfy-cli installs
 # node-pack dependencies into the workspace venv (/comfyui/.venv) only, so the
 # packs fail to import at runtime (e.g. DPRandomGenerator needs the
